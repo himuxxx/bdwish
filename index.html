@@ -118,8 +118,13 @@
         border: none; background: rgba(47,13,44,.85); color: #fff; font-size: 1rem; line-height: 1;
         display: flex; align-items: center; justify-content: center;
       }
-      .pin-summary { margin-top: 10px; font-size: .95rem; color: var(--muted); text-align: center; }
-      .pin-summary strong { color: var(--gold); font-size: 1.1rem; letter-spacing: .2em; }
+      .short-link {
+        display: block; background: #fff7ee; color: var(--ink-dark); border-radius: 12px;
+        padding: 13px 14px; font-size: .95rem; font-weight: 700; line-height: 1.45;
+        word-break: break-all; text-decoration: underline; text-underline-offset: 3px;
+        -webkit-tap-highlight-color: rgba(255,197,61,.35);
+      }
+      .short-link:active { background: #ffe9b0; }
       .err { color: #ffb3ab; font-size: .9rem; font-weight: 700; margin-top: 8px; display: none; }
       .err.show { display: block; }
 
@@ -265,7 +270,8 @@
       #s-letter .screen-title, #s-letter .screen-sub { position: relative; z-index: 6; }
       #s-letter .screen-sub { margin-bottom: 4px; }
       .envelope-zone { display: flex; flex-direction: column; align-items: center; padding-top: 72px; margin-top: 6px; position: relative; z-index: 1; }
-      .envelope { position: relative; width: min(300px, 86vw); height: 196px; cursor: pointer; background: none; border: none; padding: 0; -webkit-tap-highlight-color: transparent; }
+      .envelope { position: relative; width: min(300px, 86vw); height: 196px; cursor: pointer; background: none; border: none; padding: 0; -webkit-tap-highlight-color: transparent; transition: opacity .5s ease, transform .5s ease; }
+      .envelope.gone { opacity: 0; transform: scale(.9) translateY(16px); pointer-events: none; }
       .env-back { position: absolute; inset: 0; background: #e8564a; border-radius: 10px; }
       .env-letter {
         position: absolute; left: 14px; right: 14px; top: 10px; bottom: 12px; background: #fffaf0; color: var(--ink-dark);
@@ -280,7 +286,7 @@
         transform-origin: top center; transition: transform .55s ease; border-radius: 10px 10px 0 0;
       }
       .envelope.open .env-flap { transform: rotateX(180deg); z-index: 1; }
-      .envelope.open .env-letter { transform: translateY(-38px); }
+      .envelope.open .env-letter { transform: translateY(-66px); z-index: 6; box-shadow: 0 16px 34px rgba(0,0,0,.4); }
       .letter-full {
         display: none; background: #fffaf0; color: var(--ink-dark); border-radius: var(--radius);
         padding: 24px 22px; margin-top: 26px; box-shadow: 0 14px 30px rgba(0,0,0,.35); animation: rise .5s ease both;
@@ -418,8 +424,8 @@
           </label>
           <label class="field">
             <span>4-digit PIN</span>
-            <input type="text" id="f-pin" maxlength="4" inputmode="numeric" pattern="[0-9]*" placeholder="1234" autocomplete="off" />
-            <small>Blank = 1234</small>
+            <input type="text" id="f-pin" maxlength="4" inputmode="numeric" pattern="[0-9]*" placeholder="••••" autocomplete="off" />
+            <small>The recipient types this PIN to open the surprise — share it with them separately.</small>
           </label>
         </section>
 
@@ -455,30 +461,20 @@
           <h2>Your link</h2>
           <label class="field">
             <span>Website address</span>
-            <input type="url" id="f-base" placeholder="https://your-site.vercel.app" />
+            <input type="url" id="f-base" value="https://bdwiish.vercel.app" placeholder="https://your-site.vercel.app" />
           </label>
           <p class="err" id="formErr"></p>
           <div class="btn-row">
             <button type="submit" class="btn" id="createShortBtn">Create short link</button>
             <button type="button" class="btn gold" id="previewBtn">Preview</button>
           </div>
+          <p class="err" id="saveErr"></p>
           <div class="link-out" id="linkOut">
-            <label class="field">
-              <span>Short link</span>
-              <input type="text" id="shortLinkText" readonly />
-            </label>
-            <p class="hint" id="shortLinkStatus" style="margin-top:8px; text-align:left;">Not saved yet — tap “Create short link”.</p>
+            <span style="display:block; font-weight:800; font-size:.92rem; margin-bottom:6px;">Your short link — tap it to open</span>
+            <a class="short-link" id="shortLinkAnchor" href="#" target="_blank" rel="noopener"></a>
             <div class="btn-row" style="margin-top:12px;">
-              <button type="button" class="btn" id="copyShortBtn">Select the short link</button>
+              <button type="button" class="btn" id="copyShortBtn">Copy the short link</button>
             </div>
-            <label class="field" style="margin-top:16px;">
-              <span>Fallback link</span>
-              <textarea id="linkText" readonly></textarea>
-            </label>
-            <div class="btn-row" style="margin-top:12px;">
-              <button type="button" class="btn gold" id="copyBtn">Select the fallback link</button>
-            </div>
-            <p class="pin-summary">PIN <strong id="pinSummary">1234</strong></p>
           </div>
         </section>
       </form>
@@ -556,7 +552,7 @@
       <section class="screen" id="s-letter">
         <h2 class="screen-title">A letter for <span class="j-name">you</span></h2>
         <p class="screen-sub">Tap to open</p>
-        <div class="envelope-zone">
+        <div class="envelope-zone" id="envelopeZone">
           <button type="button" class="envelope" id="envelope" aria-label="Open the envelope">
             <span class="env-back"></span>
             <span class="env-letter"><p id="letterPeek"></p></span>
@@ -625,16 +621,6 @@
       };
       var CFG = null;
 
-      function encodeCfg(cfg) {
-        var json = JSON.stringify(cfg);
-        var b64 = btoa(unescape(encodeURIComponent(json)));
-        return b64.replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
-      }
-      function decodeCfg(s) {
-        s = s.replace(/-/g, "+").replace(/_/g, "/");
-        while (s.length % 4) s += "=";
-        return JSON.parse(decodeURIComponent(escape(atob(s))));
-      }
       function cleanCfg(raw) {
         raw = raw || {};
         var c = {};
@@ -861,18 +847,30 @@
       function renderLetter() {
         document.getElementById("letterPeek").textContent = CFG.letter;
         document.getElementById("letterBody").textContent = CFG.letter;
-        document.getElementById("envelope").classList.remove("open");
+        var env = document.getElementById("envelope");
+        env.classList.remove("open", "gone");
+        env.style.display = "";
+        document.getElementById("envelopeZone").style.display = "";
         document.getElementById("letterFull").classList.remove("show");
         document.getElementById("letterNext").disabled = true;
       }
       document.getElementById("envelope").addEventListener("click", function () {
         if (this.classList.contains("open")) return;
-        this.classList.add("open");
+        var env = this;
+        env.classList.add("open");
         confettiBurst(20);
+        /* The white letter slides up out of the envelope, in front of the
+           flap — then the envelope box itself fades away and the full
+           letter card stands alone with the complete text readable. */
+        setTimeout(function () { env.classList.add("gone"); }, 1000);
         setTimeout(function () {
-          document.getElementById("letterFull").classList.add("show");
+          env.style.display = "none";
+          document.getElementById("envelopeZone").style.display = "none";
+          var full = document.getElementById("letterFull");
+          full.classList.add("show");
           document.getElementById("letterNext").disabled = false;
-        }, 700);
+          full.scrollIntoView({ behavior: "smooth", block: "center" });
+        }, 1520);
       });
 
       /* ---------------- scratch ---------------- */
@@ -1038,8 +1036,8 @@
       /* Short links: main-site/<name-slug><random digits>, e.g. /sadiya12464.
          Storage adapter talks to the Vercel endpoint /api/wish?slug=...
          (POST saves a wish, GET loads it). No localStorage is used for
-         recipient links. If the endpoint is unavailable, the hash link is
-         shown and clearly labelled as the fallback. */
+         recipient links. The short link is shown only after a successful
+         save; if saving fails, only a short retry error is shown. */
       var WishStore = {
         fetchT: function (url, opts) {
           var ms = 4500;
@@ -1065,7 +1063,7 @@
         }
       };
       var slugDigits = "";
-      var savedSlug = "", savedCfgJson = "", saveFailed = false;
+      var savedSlug = "", savedCfgJson = "";
       function slugBase(name) { return String(name || "").toLowerCase().replace(/[^a-z0-9]+/g, "").slice(0, 20); }
       function currentSlug(cfg) {
         if (!slugDigits) slugDigits = String(Math.floor(10000 + Math.random() * 90000));
@@ -1073,9 +1071,6 @@
       }
       function siteOrigin(base) {
         try { return new URL(base).origin; } catch (e) { return String(base || "").replace(/\/[^/]*$/, ""); }
-      }
-      function autoBase() {
-        try { return String(location.href || "").split("#")[0]; } catch (e) { return ""; }
       }
       function nameMissing() {
         return !document.getElementById("f-name").value.trim();
@@ -1099,40 +1094,26 @@
       }
       function refreshLink(scroll) {
         var cfg = readForm();
-        if (!cfg.name) {
-          /* No name, no link: never invent a placeholder name or slug. */
-          document.getElementById("linkText").value = "";
-          document.getElementById("shortLinkText").value = "";
-          document.getElementById("shortLinkStatus").textContent = "Enter the recipient's name above to create the link.";
-          document.getElementById("linkOut").classList.remove("show");
-          return "";
-        }
+        var out = document.getElementById("linkOut");
+        if (!cfg.name) { out.classList.remove("show"); return; }
         hideNamePrompt();
-        var base = document.getElementById("f-base").value.trim().replace(/#.*$/, "").replace(/\s/g, "");
-        if (!base) base = autoBase();
-        var fallback = base + "#" + encodeCfg(cfg);
-        document.getElementById("linkText").value = fallback;
-        var slug = currentSlug(cfg);
-        document.getElementById("shortLinkText").value = siteOrigin(base) + "/" + slug;
-        document.getElementById("pinSummary").textContent = cfg.pin;
-        var status = document.getElementById("shortLinkStatus");
-        var cfgJson = JSON.stringify(cfg);
-        if (savedSlug === slug && savedCfgJson === cfgJson) {
-          status.textContent = "Saved — this short link is ready to send.";
-        } else if (savedSlug) {
-          status.textContent = "Changed since saving — tap “Create short link” to save again.";
-        } else if (saveFailed) {
-          status.textContent = "Fallback only: the short link couldn't be saved because /api/wish isn't available here — send the fallback link below instead.";
-        } else {
-          status.textContent = "Not saved yet — tap “Create short link”.";
+        /* The short link appears only after a successful save, and only
+           while the form still matches what was saved. Any edit hides it
+           until “Create short link” is tapped again. */
+        if (!savedSlug || savedCfgJson !== JSON.stringify(cfg)) {
+          if (savedSlug) { savedSlug = ""; savedCfgJson = ""; }
+          out.classList.remove("show");
+          return;
         }
-        document.getElementById("linkOut").classList.add("show");
-        if (scroll) document.getElementById("linkOut").scrollIntoView({ behavior: "smooth", block: "center" });
-        return fallback;
+        var base = document.getElementById("f-base").value.trim().replace(/#.*$/, "").replace(/\s/g, "");
+        var url = siteOrigin(base) + "/" + savedSlug;
+        var anchor = document.getElementById("shortLinkAnchor");
+        anchor.href = url;
+        anchor.textContent = url;
+        out.classList.add("show");
+        if (scroll) out.scrollIntoView({ behavior: "smooth", block: "center" });
       }
       (function initAutoLink() {
-        var baseInput = document.getElementById("f-base");
-        if (!baseInput.value.trim()) baseInput.value = autoBase();
         refreshLink(false);
       })();
       document.getElementById("makerForm").addEventListener("input", function () { refreshLink(false); });
@@ -1142,34 +1123,46 @@
         var cfg = readForm();
         var slug = currentSlug(cfg);
         var btn = document.getElementById("createShortBtn");
-        var status = document.getElementById("shortLinkStatus");
+        var saveErr = document.getElementById("saveErr");
+        saveErr.textContent = ""; saveErr.classList.remove("show");
         btn.disabled = true; btn.textContent = "Saving…";
-        status.textContent = "Saving short link…";
         WishStore.save(slug, cfg).then(function (ok) {
           btn.disabled = false; btn.textContent = "Create short link";
-          if (ok) { savedSlug = slug; savedCfgJson = JSON.stringify(cfg); saveFailed = false; }
-          else { savedSlug = ""; saveFailed = true; }
-          refreshLink(true);
+          if (ok) {
+            savedSlug = slug; savedCfgJson = JSON.stringify(cfg);
+            refreshLink(true);
+          } else {
+            savedSlug = ""; savedCfgJson = "";
+            document.getElementById("linkOut").classList.remove("show");
+            saveErr.textContent = "Couldn't save — tap “Create short link” to try again.";
+            saveErr.classList.add("show");
+          }
         });
       });
-      function wireSelect(btnId, fieldId, label) {
-        document.getElementById(btnId).addEventListener("click", function () {
-          var ta = document.getElementById(fieldId);
-          ta.focus(); ta.select();
-          if (ta.setSelectionRange) ta.setSelectionRange(0, ta.value.length);
-          this.textContent = "Selected — now copy it";
-          var btn = this;
-          setTimeout(function () { btn.textContent = label; }, 2200);
-        });
-      }
-      wireSelect("copyBtn", "linkText", "Select the fallback link");
-      wireSelect("copyShortBtn", "shortLinkText", "Select the short link");
+      document.getElementById("copyShortBtn").addEventListener("click", function () {
+        var btn = this;
+        var url = document.getElementById("shortLinkAnchor").textContent;
+        function done() {
+          btn.textContent = "Copied!";
+          setTimeout(function () { btn.textContent = "Copy the short link"; }, 2200);
+        }
+        function legacyCopy() {
+          var ta = document.createElement("textarea");
+          ta.value = url; ta.style.position = "fixed"; ta.style.opacity = "0";
+          document.body.appendChild(ta); ta.focus(); ta.select();
+          try { document.execCommand("copy"); } catch (e) { /* clipboard unavailable */ }
+          ta.remove(); done();
+        }
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(url).then(done, legacyCopy);
+        } else { legacyCopy(); }
+      });
       document.getElementById("previewBtn").addEventListener("click", function () {
         if (nameMissing()) { showNamePrompt(true); return; }
         startJourney(readForm());
       });
 
-      /* ---------------- boot: /<slug> short link, else #… fallback ---------------- */
+      /* ---------------- boot: /<slug> short link loads the saved wish ---------------- */
       function pathSlug() {
         try {
           var q = new URLSearchParams(location.search || "");
@@ -1193,19 +1186,11 @@
             }
             makerView.classList.remove("off");
             if (errEl) {
-              errEl.textContent = "That short link couldn't be loaded — /api/wish isn't available here. Ask the sender for the fallback link.";
+              errEl.textContent = "That link couldn't be opened — check the link and try again.";
               errEl.style.display = "block";
             }
           });
           return;
-        }
-        var hash = (location.hash || "").replace(/^#/, "");
-        if (hash.length > 8) {
-          try {
-            var cfg = cleanCfg(decodeCfg(hash));
-            startJourney(cfg);
-            return;
-          } catch (err) { /* not a wish link — fall through to maker */ }
         }
       })();
     </script>
