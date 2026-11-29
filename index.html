@@ -1037,10 +1037,14 @@
          Storage adapter talks to the Vercel endpoint /api/wish?slug=...
          (POST saves a wish, GET loads it). No localStorage is used for
          recipient links. The short link is shown only after a successful
-         save; if saving fails, only a short retry error is shown. */
+         save; if saving fails, only a short retry error is shown.
+         Photos never live inside the wish record: each shrunk gallery
+         photo is uploaded on its own via POST /api/upload and only the
+         returned public URL is saved in the wish, so the wish store
+         stays tiny no matter how many photos people add. */
       var WishStore = {
-        fetchT: function (url, opts) {
-          var ms = 4500;
+        fetchT: function (url, opts, ms) {
+          ms = ms || 4500;
           if (window.AbortController) {
             var ctl = new AbortController();
             opts = opts || {}; opts.signal = ctl.signal;
@@ -1050,9 +1054,28 @@
           return fetch(url, opts);
         },
         save: function (slug, cfg) {
+          /* Belt and braces: strip anything that is not a hosted URL, so
+             a photo data URL can never end up inside a wish record. */
+          var body = {
+            name: cfg.name, pin: cfg.pin, balloons: cfg.balloons, letter: cfg.letter,
+            photos: (cfg.photos || []).filter(function (u) { return /^https?:\/\//i.test(u); }).slice(0, 6)
+          };
           return WishStore.fetchT("/api/wish?slug=" + encodeURIComponent(slug), {
-            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(cfg)
-          }).then(function (r) { return !!r.ok; }).catch(function () { return false; });
+            method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body)
+          }, 10000).then(function (r) { return !!r.ok; }).catch(function () { return false; });
+        },
+        upload: function (dataUrl, i) {
+          return WishStore.fetchT("/api/upload", {
+            method: "POST", headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ filename: "wish-photo-" + (i + 1) + ".jpg", dataUrl: dataUrl })
+          }, 25000).then(function (r) {
+            if (!r.ok) return null;
+            return r.json().catch(function () { return null; });
+          }).then(function (data) {
+            if (!data) return null;
+            var u = data.url || data.publicUrl || data.href || data.src || "";
+            return /^https?:\/\//i.test(u) ? u : null;
+          }).catch(function () { return null; });
         },
         load: function (slug) {
           return WishStore.fetchT("/api/wish?slug=" + encodeURIComponent(slug), {
@@ -1117,6 +1140,28 @@
         refreshLink(false);
       })();
       document.getElementById("makerForm").addEventListener("input", function () { refreshLink(false); });
+      /* Upload every gallery photo (data URL) to /api/upload, one by one,
+         and collect the hosted URLs. Already-hosted URLs pass straight
+         through, and a photo uploaded once is not uploaded again if the
+         save is retried. Resolves to the URL list, or null if any upload
+         fails — in that case nothing is saved at all. */
+      var uploadedUrlCache = {};
+      function uploadAllPhotos(photos) {
+        var urls = [];
+        var chain = Promise.resolve(true);
+        photos.slice(0, 6).forEach(function (p, i) {
+          chain = chain.then(function (ok) {
+            if (!ok) return false;
+            if (!/^data:image\//i.test(p)) { urls.push(p); return true; }
+            if (uploadedUrlCache[p]) { urls.push(uploadedUrlCache[p]); return true; }
+            return WishStore.upload(p, i).then(function (u) {
+              if (!u) return false;
+              uploadedUrlCache[p] = u; urls.push(u); return true;
+            });
+          });
+        });
+        return chain.then(function (ok) { return ok ? urls : null; });
+      }
       document.getElementById("makerForm").addEventListener("submit", function (e) {
         e.preventDefault();
         if (nameMissing()) { refreshLink(false); showNamePrompt(true); return; }
@@ -1125,18 +1170,33 @@
         var btn = document.getElementById("createShortBtn");
         var saveErr = document.getElementById("saveErr");
         saveErr.textContent = ""; saveErr.classList.remove("show");
-        btn.disabled = true; btn.textContent = "Saving…";
-        WishStore.save(slug, cfg).then(function (ok) {
-          btn.disabled = false; btn.textContent = "Create short link";
-          if (ok) {
-            savedSlug = slug; savedCfgJson = JSON.stringify(cfg);
-            refreshLink(true);
-          } else {
+        btn.disabled = true;
+        btn.textContent = cfg.photos.length ? "Uploading photos…" : "Saving…";
+        uploadAllPhotos(cfg.photos).then(function (urls) {
+          if (!urls) {
+            btn.disabled = false; btn.textContent = "Create short link";
             savedSlug = ""; savedCfgJson = "";
             document.getElementById("linkOut").classList.remove("show");
-            saveErr.textContent = "Couldn't save — tap “Create short link” to try again.";
+            saveErr.textContent = "Photo upload failed — tap “Create short link” to try again.";
             saveErr.classList.add("show");
+            return;
           }
+          btn.textContent = "Saving…";
+          /* Only the hosted photo URLs go into the wish record — never
+             the photo data itself. */
+          var saveCfg = { name: cfg.name, pin: cfg.pin, balloons: cfg.balloons, letter: cfg.letter, photos: urls };
+          WishStore.save(slug, saveCfg).then(function (ok) {
+            btn.disabled = false; btn.textContent = "Create short link";
+            if (ok) {
+              savedSlug = slug; savedCfgJson = JSON.stringify(cfg);
+              refreshLink(true);
+            } else {
+              savedSlug = ""; savedCfgJson = "";
+              document.getElementById("linkOut").classList.remove("show");
+              saveErr.textContent = "Couldn't save — tap “Create short link” to try again.";
+              saveErr.classList.add("show");
+            }
+          });
         });
       });
       document.getElementById("copyShortBtn").addEventListener("click", function () {
