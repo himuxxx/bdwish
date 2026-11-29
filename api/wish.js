@@ -45,7 +45,19 @@ module.exports = async function handler(req, res) {
     if (req.method === "GET") {
       const saved = await redis("get", key);
       if (!saved) return sendJson(res, 404, { error: "Wish not found" });
-      return sendJson(res, 200, { slug, data: JSON.parse(saved) });
+      const data = JSON.parse(saved);
+      if (data.expiresAt && Date.now() > data.expiresAt) {
+        const photos = Array.isArray(data.photos) ? data.photos.filter((p) => typeof p === "string" && p.startsWith("http")) : [];
+        if (photos.length) {
+          try {
+            const { del } = await import("@vercel/blob");
+            await del(photos);
+          } catch (e) {}
+        }
+        await redis("del", key);
+        return sendJson(res, 404, { error: "Wish not found" });
+      }
+      return sendJson(res, 200, { slug, data });
     }
 
     if (req.method === "POST") {
@@ -61,6 +73,7 @@ module.exports = async function handler(req, res) {
       if (!data || typeof data !== "object" || !data.name) {
         return sendJson(res, 400, { error: "Missing wish data" });
       }
+      data.expiresAt = Date.now() + 3 * 24 * 60 * 60 * 1000;
       await redis("set", key, JSON.stringify(data));
       return sendJson(res, 200, { ok: true, slug });
     }
